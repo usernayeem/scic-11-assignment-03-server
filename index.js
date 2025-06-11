@@ -34,10 +34,25 @@ async function run() {
       res.send("Hotel Nest");
     });
 
-     // Get all rooms endpoint
+    // Get all rooms endpoint with price filtering
     app.get("/rooms", async (req, res) => {
       try {
-        const rooms = await roomsCollection.find({}).toArray();
+        const { minPrice, maxPrice } = req.query;
+
+        // Build filter query
+        let filterQuery = {};
+
+        if (minPrice || maxPrice) {
+          filterQuery.price = {};
+          if (minPrice) {
+            filterQuery.price.$gte = parseInt(minPrice);
+          }
+          if (maxPrice) {
+            filterQuery.price.$lte = parseInt(maxPrice);
+          }
+        }
+
+        const rooms = await roomsCollection.find(filterQuery).toArray();
         res.status(200).json(rooms);
       } catch (error) {
         console.error("Error fetching rooms:", error);
