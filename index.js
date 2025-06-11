@@ -3,7 +3,7 @@ const express = require("express");
 const { MongoClient, ServerApiVersion } = require("mongodb");
 const cors = require("cors");
 const app = express();
-const PORT = process.env.PORT || 3001;
+const PORT = process.env.PORT || 3000;
 
 //Middleware
 app.use(cors());
@@ -25,13 +25,37 @@ async function run() {
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
     );
-    
+
     const db = client.db("hotelNest");
+    const roomsCollection = db.collection("rooms");
+    const contactCollection = db.collection("contacts");
 
     app.get("/", (req, res) => {
       res.send("Hotel Nest");
     });
 
+     // Get all rooms endpoint
+    app.get("/rooms", async (req, res) => {
+      try {
+        const rooms = await roomsCollection.find({}).toArray();
+        res.status(200).json(rooms);
+      } catch (error) {
+        console.error("Error fetching rooms:", error);
+        res.status(500).json({ message: "Failed to fetch rooms" });
+      }
+    });
+
+    // Contact form submission endpoint
+    app.post("/contact", async (req, res) => {
+      try {
+        const contactData = req.body;
+        // Insert into database
+        const result = await contactCollection.insertOne(contactData);
+        res.status(201).json(result);
+      } catch (error) {
+        res.status(500).json({ message: "Failed to add tip" });
+      }
+    });
   } catch (error) {
     console.error("Error connecting to MongoDB:", error);
   }
