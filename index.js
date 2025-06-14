@@ -1,6 +1,6 @@
 require("dotenv").config();
 const express = require("express");
-const { MongoClient, ServerApiVersion } = require("mongodb");
+const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 const cors = require("cors");
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -29,6 +29,7 @@ async function run() {
     const db = client.db("hotelNest");
     const roomsCollection = db.collection("rooms");
     const contactCollection = db.collection("contacts");
+    const bookingsCollection = db.collection("bookings");
 
     app.get("/", (req, res) => {
       res.send("Hotel Nest");
@@ -55,8 +56,61 @@ async function run() {
         const rooms = await roomsCollection.find(filterQuery).toArray();
         res.status(200).json(rooms);
       } catch (error) {
-        console.error("Error fetching rooms:", error);
         res.status(500).json({ message: "Failed to fetch rooms" });
+      }
+    });
+
+    // Get single room by ID endpoint
+    app.get("/rooms/:id", async (req, res) => {
+      try {
+        const { id } = req.params;
+
+        const room = await roomsCollection.findOne({ _id: new ObjectId(id) });
+
+        res.status(200).json(room);
+      } catch (error) {
+        res.status(500).json({ message: "Failed to fetch room details" });
+      }
+    });
+
+    // Book a date for a specific room
+    app.patch("/rooms/:id/book-date", async (req, res) => {
+      try {
+        const { id } = req.params;
+        const { date } = req.body;
+
+        // Add date to booked dates
+        const result = await roomsCollection.updateOne(
+          { _id: new ObjectId(id) },
+          {
+            $addToSet: { bookedDates: date },
+          }
+        );
+
+        res.status(200).json({ message: "Date booked successfully" });
+      } catch (error) {
+        res.status(500).json({ message: "Failed to book date" });
+      }
+    });
+
+    // Create a new booking
+    app.post("/bookings", async (req, res) => {
+      try {
+        const bookingData = req.body;
+
+        // Insert booking into database
+        const result = await bookingsCollection.insertOne({
+          ...bookingData,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+
+        res.status(201).json({
+          message: "Booking created successfully",
+          bookingId: result.insertedId,
+        });
+      } catch (error) {
+        res.status(500).json({ message: "Failed to create booking" });
       }
     });
 
@@ -68,7 +122,7 @@ async function run() {
         const result = await contactCollection.insertOne(contactData);
         res.status(201).json(result);
       } catch (error) {
-        res.status(500).json({ message: "Failed to add tip" });
+        res.status(500).json({ message: "Failed to submit contact form" });
       }
     });
   } catch (error) {
