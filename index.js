@@ -114,6 +114,125 @@ async function run() {
       }
     });
 
+    // Get user bookings
+    app.get("/bookings/:userEmail", async (req, res) => {
+      try {
+        const { userEmail } = req.params;
+
+        const bookings = await bookingsCollection
+          .find({ userEmail })
+          .sort({ createdAt: -1 })
+          .toArray();
+
+        res.status(200).json(bookings);
+      } catch (error) {
+        res.status(500).json({ message: "Failed to fetch bookings" });
+      }
+    });
+
+    // Cancel a booking
+    app.delete("/bookings/:id", async (req, res) => {
+      try {
+        const { id } = req.params;
+        const { userEmail } = req.body;
+
+        // Find the booking
+        const booking = await bookingsCollection.findOne({
+          _id: new ObjectId(id),
+        });
+
+        // Remove the date from room's booked dates
+        await roomsCollection.updateOne(
+          { _id: new ObjectId(booking.roomId) },
+          { $pull: { bookedDates: booking.bookingDate } }
+        );
+
+        // Delete the booking
+        const result = await bookingsCollection.deleteOne({
+          _id: new ObjectId(id),
+        });
+
+        res.status(200).json({ message: "Booking cancelled successfully" });
+      } catch (error) {
+        res.status(500).json({ message: "Failed to cancel booking" });
+      }
+    });
+
+    // Remove date from room's booked dates
+    app.patch("/rooms/:id/remove-date", async (req, res) => {
+      try {
+        const { id } = req.params;
+        const { date } = req.body;
+
+        await roomsCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $pull: { bookedDates: date } }
+        );
+
+        res.status(200).json({ message: "Date removed successfully" });
+      } catch (error) {
+        res.status(500).json({ message: "Failed to remove date" });
+      }
+    });
+
+    // Update booking
+    app.patch("/bookings/:id", async (req, res) => {
+      try {
+        const { id } = req.params;
+        const updateData = req.body;
+
+        await bookingsCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { ...updateData, updatedAt: new Date() } }
+        );
+
+        res.status(200).json({ message: "Booking updated successfully" });
+      } catch (error) {
+        res.status(500).json({ message: "Failed to update booking" });
+      }
+    });
+
+    // Add review to room
+    app.patch("/rooms/:id/review", async (req, res) => {
+      try {
+        const { id } = req.params;
+        const { review } = req.body;
+
+        await roomsCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $push: { reviews: review } }
+        );
+
+        res.status(200).json({ message: "Review added successfully" });
+      } catch (error) {
+        res.status(500).json({ message: "Failed to add review" });
+      }
+    });
+
+    // Update existing review
+    app.patch("/rooms/:id/review/update", async (req, res) => {
+      try {
+        const { id } = req.params;
+        const { userEmail, review } = req.body;
+
+        // Find and update the specific review by userEmail
+        await roomsCollection.updateOne(
+          { _id: new ObjectId(id), "reviews.userEmail": userEmail },
+          {
+            $set: {
+              "reviews.$.rating": review.rating,
+              "reviews.$.comment": review.comment,
+              "reviews.$.date": review.date,
+            },
+          }
+        );
+
+        res.status(200).json({ message: "Review updated successfully" });
+      } catch (error) {
+        res.status(500).json({ message: "Failed to update review" });
+      }
+    });
+
     // Contact form submission endpoint
     app.post("/contact", async (req, res) => {
       try {
