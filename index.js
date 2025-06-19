@@ -2,12 +2,34 @@ require("dotenv").config();
 const express = require("express");
 const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 const cors = require("cors");
+const jwt = require("jsonwebtoken");
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 //Middleware
 app.use(cors());
 app.use(express.json());
+
+// JWT middleware to verify token
+const verifyJWT = (req, res, next) => {
+  const authorization = req.headers.authorization;
+  if (!authorization) {
+    return res.status(401).json({ message: "No token provided" });
+  }
+
+  const token = authorization.split(" ")[1];
+  if (!token) {
+    return res.status(401).json({ message: "No token provided" });
+  }
+
+  jwt.verify(token, process.env.JWT_SECRET, (err, decoded) => {
+    if (err) {
+      return res.status(403).json({ message: "Invalid token" });
+    }
+    req.decoded = decoded;
+    next();
+  });
+};
 
 // Create a MongoClient with a MongoClientOptions object to set the Stable API version
 const client = new MongoClient(process.env.MONGO_URI, {
@@ -21,7 +43,7 @@ const client = new MongoClient(process.env.MONGO_URI, {
 async function run() {
   try {
     // Send a ping to confirm a successful connection
-    await client.db("admin").command({ ping: 1 });
+    // await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
     );
@@ -30,12 +52,41 @@ async function run() {
     const roomsCollection = db.collection("rooms");
     const contactCollection = db.collection("contacts");
     const bookingsCollection = db.collection("bookings");
+    const usersCollection = db.collection("users");
 
     app.get("/", (req, res) => {
       res.send("Hotel Nest");
     });
 
-    // Get all rooms endpoint with price filtering
+    // JWT token creation endpoint
+    app.post("/jwt", async (req, res) => {
+      try {
+        const { email } = req.body;
+        
+        if (!email) {
+          return res.status(400).json({ message: "Email is required" });
+        }
+
+        // Create JWT token with email as payload
+        const token = jwt.sign({ email }, process.env.JWT_SECRET, {
+          expiresIn: "7d", // Token expires in 7 days
+        });
+
+        res.status(200).json({ token });
+      } catch (error) {
+        res.status(500).json({ message: "Failed to create token" });
+      }
+    });
+
+    // Verify JWT token endpoint
+    app.get("/verify-jwt", verifyJWT, (req, res) => {
+      res.status(200).json({ 
+        message: "Token is valid", 
+        email: req.decoded.email 
+      });
+    });
+
+    // Get all rooms endpoint with price filtering (public route)
     app.get("/rooms", async (req, res) => {
       try {
         const { minPrice, maxPrice } = req.query;
@@ -60,7 +111,7 @@ async function run() {
       }
     });
 
-    // Get single room by ID endpoint
+    // Get single room by ID endpoint (public route)
     app.get("/rooms/:id", async (req, res) => {
       try {
         const { id } = req.params;
@@ -73,8 +124,8 @@ async function run() {
       }
     });
 
-    // Book a date for a specific room
-    app.patch("/rooms/:id/book-date", async (req, res) => {
+    // Book a date for a specific room (protected route)
+    app.patch("/rooms/:id/book-date", verifyJWT, async (req, res) => {
       try {
         const { id } = req.params;
         const { date } = req.body;
@@ -93,10 +144,16 @@ async function run() {
       }
     });
 
-    // Create a new booking
-    app.post("/bookings", async (req, res) => {
+    // Create a new booking (protected route)
+    app.post("/bookings", verifyJWT, async (req, res) => {
       try {
         const bookingData = req.body;
+        const userEmail = req.decoded.email;
+
+        // Verify that the booking is for the authenticated user
+        if (bookingData.userEmail !== userEmail) {
+          return res.status(403).json({ message: "Unauthorized: Email mismatch" });
+        }
 
         // Insert booking into database
         const result = await bookingsCollection.insertOne({
@@ -114,10 +171,16 @@ async function run() {
       }
     });
 
-    // Get user bookings
-    app.get("/bookings/:userEmail", async (req, res) => {
+    // Get user bookings (protected route)
+    app.get("/bookings/:userEmail", verifyJWT, async (req, res) => {
       try {
         const { userEmail } = req.params;
+        const authenticatedEmail = req.decoded.email;
+
+        // Verify that user can only access their own bookings
+        if (userEmail !== authenticatedEmail) {
+          return res.status(403).json({ message: "Unauthorized: Cannot access other user's bookings" });
+        }
 
         const bookings = await bookingsCollection
           .find({ userEmail })
@@ -130,16 +193,27 @@ async function run() {
       }
     });
 
-    // Cancel a booking
-    app.delete("/bookings/:id", async (req, res) => {
+    // Cancel a booking (protected route)
+    app.delete("/bookings/:id", verifyJWT, async (req, res) => {
       try {
         const { id } = req.params;
         const { userEmail } = req.body;
+        const authenticatedEmail = req.decoded.email;
+
+        // Verify that user can only cancel their own bookings
+        if (userEmail !== authenticatedEmail) {
+          return res.status(403).json({ message: "Unauthorized: Cannot cancel other user's bookings" });
+        }
 
         // Find the booking
         const booking = await bookingsCollection.findOne({
           _id: new ObjectId(id),
+          userEmail: authenticatedEmail
         });
+
+        if (!booking) {
+          return res.status(404).json({ message: "Booking not found or unauthorized" });
+        }
 
         // Remove the date from room's booked dates
         await roomsCollection.updateOne(
@@ -150,6 +224,7 @@ async function run() {
         // Delete the booking
         const result = await bookingsCollection.deleteOne({
           _id: new ObjectId(id),
+          userEmail: authenticatedEmail
         });
 
         res.status(200).json({ message: "Booking cancelled successfully" });
@@ -158,8 +233,8 @@ async function run() {
       }
     });
 
-    // Remove date from room's booked dates
-    app.patch("/rooms/:id/remove-date", async (req, res) => {
+    // Remove date from room's booked dates (protected route)
+    app.patch("/rooms/:id/remove-date", verifyJWT, async (req, res) => {
       try {
         const { id } = req.params;
         const { date } = req.body;
@@ -175,14 +250,25 @@ async function run() {
       }
     });
 
-    // Update booking
-    app.patch("/bookings/:id", async (req, res) => {
+    // Update booking (protected route)
+    app.patch("/bookings/:id", verifyJWT, async (req, res) => {
       try {
         const { id } = req.params;
         const updateData = req.body;
+        const authenticatedEmail = req.decoded.email;
+
+        // Find the booking to verify ownership
+        const booking = await bookingsCollection.findOne({
+          _id: new ObjectId(id),
+          userEmail: authenticatedEmail
+        });
+
+        if (!booking) {
+          return res.status(404).json({ message: "Booking not found or unauthorized" });
+        }
 
         await bookingsCollection.updateOne(
-          { _id: new ObjectId(id) },
+          { _id: new ObjectId(id), userEmail: authenticatedEmail },
           { $set: { ...updateData, updatedAt: new Date() } }
         );
 
@@ -192,11 +278,17 @@ async function run() {
       }
     });
 
-    // Add review to room
-    app.patch("/rooms/:id/review", async (req, res) => {
+    // Add review to room (protected route)
+    app.patch("/rooms/:id/review", verifyJWT, async (req, res) => {
       try {
         const { id } = req.params;
         const { review } = req.body;
+        const authenticatedEmail = req.decoded.email;
+
+        // Verify that the review email matches authenticated user
+        if (review.userEmail !== authenticatedEmail) {
+          return res.status(403).json({ message: "Unauthorized: Email mismatch" });
+        }
 
         await roomsCollection.updateOne(
           { _id: new ObjectId(id) },
@@ -209,11 +301,17 @@ async function run() {
       }
     });
 
-    // Update existing review
-    app.patch("/rooms/:id/review/update", async (req, res) => {
+    // Update existing review (protected route)
+    app.patch("/rooms/:id/review/update", verifyJWT, async (req, res) => {
       try {
         const { id } = req.params;
         const { userEmail, review } = req.body;
+        const authenticatedEmail = req.decoded.email;
+
+        // Verify that user can only update their own review
+        if (userEmail !== authenticatedEmail) {
+          return res.status(403).json({ message: "Unauthorized: Cannot update other user's review" });
+        }
 
         // Find and update the specific review by userEmail
         await roomsCollection.updateOne(
@@ -233,7 +331,7 @@ async function run() {
       }
     });
 
-    // Contact form submission endpoint
+    // Contact form submission endpoint (public route)
     app.post("/contact", async (req, res) => {
       try {
         const contactData = req.body;
