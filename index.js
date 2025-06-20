@@ -42,8 +42,6 @@ const client = new MongoClient(process.env.MONGO_URI, {
 
 async function run() {
   try {
-    // Send a ping to confirm a successful connection
-    // await client.db("admin").command({ ping: 1 });
     console.log(
       "Pinged your deployment. You successfully connected to MongoDB!"
     );
