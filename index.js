@@ -60,7 +60,7 @@ async function run() {
     app.post("/jwt", async (req, res) => {
       try {
         const { email } = req.body;
-        
+
         if (!email) {
           return res.status(400).json({ message: "Email is required" });
         }
@@ -78,9 +78,9 @@ async function run() {
 
     // Verify JWT token endpoint
     app.get("/verify-jwt", verifyJWT, (req, res) => {
-      res.status(200).json({ 
-        message: "Token is valid", 
-        email: req.decoded.email 
+      res.status(200).json({
+        message: "Token is valid",
+        email: req.decoded.email,
       });
     });
 
@@ -150,7 +150,9 @@ async function run() {
 
         // Verify that the booking is for the authenticated user
         if (bookingData.userEmail !== userEmail) {
-          return res.status(403).json({ message: "Unauthorized: Email mismatch" });
+          return res
+            .status(403)
+            .json({ message: "Unauthorized: Email mismatch" });
         }
 
         // Insert booking into database
@@ -177,7 +179,11 @@ async function run() {
 
         // Verify that user can only access their own bookings
         if (userEmail !== authenticatedEmail) {
-          return res.status(403).json({ message: "Unauthorized: Cannot access other user's bookings" });
+          return res
+            .status(403)
+            .json({
+              message: "Unauthorized: Cannot access other user's bookings",
+            });
         }
 
         const bookings = await bookingsCollection
@@ -200,17 +206,23 @@ async function run() {
 
         // Verify that user can only cancel their own bookings
         if (userEmail !== authenticatedEmail) {
-          return res.status(403).json({ message: "Unauthorized: Cannot cancel other user's bookings" });
+          return res
+            .status(403)
+            .json({
+              message: "Unauthorized: Cannot cancel other user's bookings",
+            });
         }
 
         // Find the booking
         const booking = await bookingsCollection.findOne({
           _id: new ObjectId(id),
-          userEmail: authenticatedEmail
+          userEmail: authenticatedEmail,
         });
 
         if (!booking) {
-          return res.status(404).json({ message: "Booking not found or unauthorized" });
+          return res
+            .status(404)
+            .json({ message: "Booking not found or unauthorized" });
         }
 
         // Remove the date from room's booked dates
@@ -222,7 +234,7 @@ async function run() {
         // Delete the booking
         const result = await bookingsCollection.deleteOne({
           _id: new ObjectId(id),
-          userEmail: authenticatedEmail
+          userEmail: authenticatedEmail,
         });
 
         res.status(200).json({ message: "Booking cancelled successfully" });
@@ -258,11 +270,13 @@ async function run() {
         // Find the booking to verify ownership
         const booking = await bookingsCollection.findOne({
           _id: new ObjectId(id),
-          userEmail: authenticatedEmail
+          userEmail: authenticatedEmail,
         });
 
         if (!booking) {
-          return res.status(404).json({ message: "Booking not found or unauthorized" });
+          return res
+            .status(404)
+            .json({ message: "Booking not found or unauthorized" });
         }
 
         await bookingsCollection.updateOne(
@@ -285,7 +299,9 @@ async function run() {
 
         // Verify that the review email matches authenticated user
         if (review.userEmail !== authenticatedEmail) {
-          return res.status(403).json({ message: "Unauthorized: Email mismatch" });
+          return res
+            .status(403)
+            .json({ message: "Unauthorized: Email mismatch" });
         }
 
         await roomsCollection.updateOne(
@@ -308,7 +324,11 @@ async function run() {
 
         // Verify that user can only update their own review
         if (userEmail !== authenticatedEmail) {
-          return res.status(403).json({ message: "Unauthorized: Cannot update other user's review" });
+          return res
+            .status(403)
+            .json({
+              message: "Unauthorized: Cannot update other user's review",
+            });
         }
 
         // Find and update the specific review by userEmail
@@ -338,6 +358,65 @@ async function run() {
         res.status(201).json(result);
       } catch (error) {
         res.status(500).json({ message: "Failed to submit contact form" });
+      }
+    });
+    // Get latest 6 reviews across all rooms (public route)
+    app.get("/reviews/latest", async (req, res) => {
+      try {
+        const rooms = await roomsCollection.find({}).toArray();
+
+        // Extract all reviews with room info
+        const allReviews = [];
+        rooms.forEach((room) => {
+          if (room.reviews && room.reviews.length > 0) {
+            room.reviews.forEach((review) => {
+              allReviews.push({
+                ...review,
+                roomName: room.name,
+                roomLocation: room.location,
+                roomId: room._id,
+              });
+            });
+          }
+        });
+
+        // Sort by date and get latest 6
+        const latestReviews = allReviews
+          .sort((a, b) => new Date(b.date) - new Date(a.date))
+          .slice(0, 6);
+
+        // Calculate stats
+        const stats = {
+          averageRating: 0,
+          totalReviews: 0,
+          satisfactionRate: 0,
+          returnGuests: 95,
+        };
+
+        if (allReviews.length > 0) {
+          const totalRating = allReviews.reduce(
+            (sum, review) => sum + review.rating,
+            0
+          );
+          const averageRating = (totalRating / allReviews.length).toFixed(1);
+          const fiveStarReviews = allReviews.filter(
+            (review) => review.rating >= 4
+          ).length;
+          const satisfactionRate = Math.round(
+            (fiveStarReviews / allReviews.length) * 100
+          );
+
+          stats.averageRating = parseFloat(averageRating);
+          stats.totalReviews = allReviews.length;
+          stats.satisfactionRate = satisfactionRate;
+        }
+
+        res.status(200).json({
+          reviews: latestReviews,
+          stats: stats,
+        });
+      } catch (error) {
+        res.status(500).json({ message: "Failed to fetch reviews" });
       }
     });
   } catch (error) {
